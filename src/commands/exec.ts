@@ -3,6 +3,7 @@ import type { VpsShellResponse } from '../api/types.js';
 import { sleep } from '../approvals.js';
 import { requireClient } from '../context.js';
 import { CliError, ExitCode } from '../errors.js';
+import { hostingAppId, hostingPath } from '../hosting.js';
 import { LogFollower } from '../logs.js';
 import { err, info, print, printJson, warn } from '../output.js';
 import { resolveService, serviceKind, servicePath } from '../services.js';
@@ -50,9 +51,19 @@ async function exec(query: string, words: string[], options: ExecOptions): Promi
         return;
     }
 
+    const app = hostingAppId(service);
+    if (app !== null && /[\r\n\0]/.test(command)) {
+        throw new CliError('The command must fit on one line.', ExitCode.USAGE);
+    }
+
     const follower = new LogFollower(client, service);
     await follower.prime().catch(() => []);
-    await client.post(servicePath(service, '/command'), { command });
+    if (app !== null) {
+        // Hosting platform: one line written to the standard input of the bot process.
+        await client.post(hostingPath(app, '/console/stdin'), { line: command });
+    } else {
+        await client.post(servicePath(service, '/command'), { command });
+    }
 
     const waitMs = Math.max(0, Number(options.wait) || 0) * 1000;
     const output: string[] = [];

@@ -57,7 +57,7 @@ async function backupFirst(client: ApiClient, service: Service, options: DeployO
     const spinner = new Spinner().start('Creating a backup before deploying…');
     try {
         const backup = await createBackup(client, service, `Before CLI deploy ${new Date().toISOString().slice(0, 16)}`);
-        const done = await waitForBackup(client, service, backup.uuid);
+        const done = backup.completed_at ? backup : await waitForBackup(client, service, backup.uuid);
         spinner.stop();
         if (!done.is_successful) {
             throw new CliError('The backup failed.', ExitCode.ERROR, 'Retry, or deploy without it with --no-backup.');
@@ -146,6 +146,9 @@ async function deployGame(client: ApiClient, service: Service, root: string, sel
     success(
         `Deployed to ${service.name}:${result.directory}${result.clean ? ` (${result.removed.length} old entries removed)` : ''}.`,
     );
+    if (result.archiveKept) {
+        info(err.dim(`The archive stays at ${result.archiveKept}: \`aclclouds files rm ${service.identifier} ${result.archiveKept}\` removes it.`));
+    }
 
     if (options.restart) {
         await restartAndWatch(client, service, Math.max(0, Number(options.follow) || 0));

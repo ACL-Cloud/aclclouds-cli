@@ -23,6 +23,37 @@ export interface Service {
         os_template?: string | null;
         provision_status?: string | null;
     } | null;
+    /**
+     * Bot run by the ACLClouds hosting platform (migrated from a game server, or created there): its app there.
+     * `access` owner / shared gives an `id`; `none` (subuser not invited on the app) and `admin` (staff) do not
+     * open it through the API. Its old game server is stopped for good: never call it.
+     */
+    hosting_app?: { id?: string | null; name?: string; status?: string | null; access?: string } | null;
+    /** Bot created on the hosting platform (no game server at all). Set by the CLI. */
+    hosting_backed?: boolean;
+}
+
+/** GET hosting/apps/{uuid}/worker. */
+export interface HostingWorker {
+    state?: string;
+    uptime_s?: number;
+    cpu_percent?: number;
+    mem_bytes?: number;
+    mem_limit_bytes?: number;
+    disk_bytes?: number;
+    disk_limit_bytes?: number;
+}
+
+/** App of GET /api/client/hosting (subset). */
+export interface HostingAppSummary {
+    id?: string;
+    name?: string;
+    type?: string;
+    status?: string | null;
+    suspended?: boolean;
+    shared?: boolean;
+    renews_at?: string | null;
+    plan?: { name?: string } | null;
 }
 
 /** ResourceUtilizationController (StatsTransformer). */

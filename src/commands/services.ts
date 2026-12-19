@@ -1,8 +1,11 @@
+import type { ApiClient } from '../api/client.js';
+import { InvalidArgumentError } from 'commander';
 import type { Command } from 'commander';
 import { unwrapItem } from '../api/fractal.js';
 import type { Resources, Service, VpsStatus } from '../api/types.js';
 import { requireClient } from '../context.js';
 import { colorState, formatBytes, formatDuration, out, print, printJson, table } from '../output.js';
+import { hostingAppId, hostingPowerState, hostingWorker } from '../hosting.js';
 import { normalizeVpsState } from '../power.js';
 import { listServices, resolveService, serviceKind, servicePath, serviceTypeLabel } from '../services.js';
 
@@ -16,13 +19,22 @@ function serviceStatus(service: Service): string {
     return service.status || 'active';
 }
 
-async function services(options: { json?: boolean; type?: string }): Promise<void> {
+interface Filters { json?: boolean; type?: string; search?: string }
+
+export function selectServices(list: Service[], options: Filters) {
+    const type = options.type?.toLowerCase();
+    const term = options.search?.trim().toLowerCase();
+    return list.filter(s => (!type || serviceKind(s) === type || serviceTypeLabel(s) === type)
+        && (!term || [s.identifier, s.uuid, s.name].some(v => v.toLowerCase().includes(term))));
+}
+
+function label(value: string) {
+    return value.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
+}
+
+async function services(options: Filters): Promise<void> {
     const client = await requireClient();
-    let list = await listServices(client);
-    if (options.type) {
-        const wanted = options.type.toLowerCase();
-        list = list.filter((s) => serviceKind(s) === wanted || serviceTypeLabel(s) === wanted);
-    }
+    const list = selectServices(await listServices(client), options);
 
     if (options.json) {
         printJson(
@@ -57,10 +69,9 @@ async function services(options: { json?: boolean; type?: string }): Promise<voi
     );
 }
 
-async function status(query: string, options: { json?: boolean }): Promise<void> {
-    const client = await requireClient();
-    const service = await resolveService(client, query);
+async function readLive(client: ApiClient, service: Service) {
     const kind = serviceKind(service);
+    const app = hostingAppId(service);
 
     let live: { state: string; cpu?: number; memory?: number; memoryLimit?: number; disk?: number; uptime?: number; error?: string };
     try {
@@ -72,6 +83,16 @@ async function status(query: string, options: { json?: boolean }): Promise<void>
                 memory: vps.memory?.used,
                 memoryLimit: vps.memory?.total,
                 uptime: vps.uptime,
+            };
+        } else if (app !== null) {
+            const worker = await hostingWorker(client, app);
+            live = {
+                state: !worker.state ? 'unknown' : worker.state === 'crashed' ? 'crashed' : hostingPowerState(worker.state),
+                cpu: worker.cpu_percent,
+                memory: worker.mem_bytes,
+                memoryLimit: worker.mem_limit_bytes || undefined,
+                disk: worker.disk_bytes,
+                uptime: worker.uptime_s,
             };
         } else {
             const resources = unwrapItem<Resources>(await client.get(servicePath(service, '/resources')));
@@ -88,6 +109,48 @@ async function status(query: string, options: { json?: boolean }): Promise<void>
         live = { state: 'unknown', error: error instanceof Error ? error.message : String(error) };
     }
 
+    return live;
+}
+
+export async function snapshots(client: ApiClient, list: Service[]) {
+    const inspect = async (s: Service) => {
+        const base = { id: s.identifier, name: s.name, type: serviceTypeLabel(s) };
+        if (s.is_suspended || s.is_installing) return { ...base, state: serviceStatus(s), cpu: null, memory: null, uptime: null };
+        try {
+            const l = await readLive(client, s);
+            return { ...base, state: l.state || 'unknown', cpu: l.cpu ?? null, memory: l.memory ?? null, uptime: l.uptime ?? null };
+        } catch {
+            return { ...base, state: 'unknown', cpu: null, memory: null, uptime: null };
+        }
+    };
+    const rows = [];
+    for (let i = 0; i < list.length; i += 3) {
+        rows.push(...await Promise.all(list.slice(i, i + 3).map(inspect)));
+    }
+    return rows;
+}
+
+async function overview(options: Filters & { limit: number }) {
+    const client = await requireClient({ interactiveApprovals: false });
+    const list = selectServices(await listServices(client), options);
+    const rows = await snapshots(client, list.slice(0, options.limit));
+    if (options.json) return printJson({ total: list.length, items: rows });
+    print(out.bold('ACLClouds') + '  ' + rows.length + ' / ' + list.length + ' services');
+    if (!rows.length) return print('No matches. Try aclclouds services.');
+    print(table(['ID', 'NAME', 'TYPE', 'LIVE', 'CPU', 'RAM', 'UPTIME'], rows.map(r => [
+        label(r.id), label(r.name), label(r.type), colorState(label(r.state)),
+        r.cpu == null ? '-' : r.cpu.toFixed(1) + '%', formatBytes(r.memory), formatDuration(r.uptime),
+    ])));
+    if (rows.length < list.length) print('Showing a subset. Narrow with --search or --type.');
+    if (rows.some(r => r.state === 'unknown')) print('Live data unavailable for some services. Run aclclouds status <id> for details.');
+}
+
+async function status(query: string, options: { json?: boolean }): Promise<void> {
+    const client = await requireClient();
+    const service = await resolveService(client, query);
+    const kind = serviceKind(service);
+    const app = hostingAppId(service);
+    const live = await readLive(client, service);
     if (options.json) {
         printJson({ service, live });
         return;
@@ -100,6 +163,9 @@ async function status(query: string, options: { json?: boolean }): Promise<void>
         ['Status', serviceStatus(service)],
         ['Address', service.connection_addresses?.subdomain || service.connection_addresses?.primary || '-'],
     ];
+    if (app !== null) {
+        rows.push(['Runs on', 'ACLClouds hosting platform']);
+    }
     if (kind === 'vps') {
         rows.push(['SSH', service.vps?.ipv4 ? `${service.vps.username || 'root'}@${service.vps.ipv4}` : '-']);
         rows.push(['OS', service.vps?.os_template || '-']);
@@ -130,7 +196,21 @@ async function status(query: string, options: { json?: boolean }): Promise<void>
 
 export function registerServiceCommands(program: Command): void {
     program
+        .command('overview')
+        .alias('top')
+        .description('Live snapshot of your services, including CPU, RAM and uptime')
+        .option('--type <type>', 'filter by kind or game')
+        .option('--search <text>', 'match name or ID')
+        .option('--limit <n>', 'maximum live checks (1-50)', (value: string) => {
+            if (!/^(?:[1-9]|[1-4][0-9]|50)$/.test(value)) throw new InvalidArgumentError('Choose 1 to 50 services.');
+            return Number(value);
+        }, 10)
+        .option('--json', 'JSON output')
+        .action(overview);
+
+    program
         .command('services')
+        .option('--search <text>', 'match name or ID')
         .alias('ls')
         .description('List your services (game servers, bots, VPS)')
         .option('--type <type>', 'only one kind: game, bot, vps, or a game (minecraft...)')

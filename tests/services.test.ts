@@ -74,7 +74,9 @@ describe('listServices', () => {
             result.map((s) => s.identifier),
             ['aaaa1111', 'bbbb2222', 'cccc3333', 'dddd4444'],
         );
-        assert.equal(calls.length, 2);
+        // Two pages, then the bots created on the hosting platform (none here: not mocked).
+        assert.equal(calls.length, 3);
+        assert.equal(calls[2]?.url.pathname, '/api/client/hosting');
         assert.equal(calls[0]?.headers.get('authorization'), 'Bearer secret');
         assert.equal(calls[0]?.url.searchParams.get('per_page'), '100');
     });

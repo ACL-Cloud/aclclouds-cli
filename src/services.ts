@@ -2,6 +2,7 @@ import type { ApiClient } from './api/client.js';
 import { unwrapList } from './api/fractal.js';
 import type { Service } from './api/types.js';
 import { CliError, ExitCode } from './errors.js';
+import { platformBots } from './hosting.js';
 
 export type ServiceKind = 'vps' | 'bot' | 'game';
 
@@ -32,7 +33,7 @@ export function servicePath(service: Pick<Service, 'identifier'>, suffix = ''): 
     return `/api/client/servers/${encodeURIComponent(service.identifier)}${suffix}`;
 }
 
-/** Every service the token can see, all pages included. */
+/** Every service the token can see, all pages included, plus the bots created on the hosting platform. */
 export async function listServices(client: ApiClient): Promise<Service[]> {
     const services: Service[] = [];
     for (let page = 1; page <= 50; page++) {
@@ -42,7 +43,7 @@ export async function listServices(client: ApiClient): Promise<Service[]> {
             break;
         }
     }
-    return services;
+    return [...services, ...(await platformBots(client, services))];
 }
 
 function describe(service: Service): string {

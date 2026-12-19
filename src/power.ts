@@ -3,6 +3,7 @@ import { unwrapItem } from './api/fractal.js';
 import type { Resources, Service, VpsStatus } from './api/types.js';
 import { type Sleep, sleep as defaultSleep } from './approvals.js';
 import { CliError, ExitCode } from './errors.js';
+import { hostingAppId, hostingPath, hostingPowerState, hostingWorker } from './hosting.js';
 import { serviceKind, servicePath } from './services.js';
 
 export const POWER_ACTIONS = ['start', 'stop', 'restart', 'kill'] as const;
@@ -20,6 +21,11 @@ export async function sendPower(client: ApiClient, service: Service, action: Pow
         await client.post(servicePath(service, `/vps/${VPS_ROUTES[action]}`));
         return;
     }
+    const app = hostingAppId(service);
+    if (app !== null) {
+        await client.post(hostingPath(app, '/power'), { action });
+        return;
+    }
     await client.post(servicePath(service, '/power'), { signal: action });
 }
 
@@ -28,6 +34,10 @@ export async function getState(client: ApiClient, service: Service): Promise<str
     if (serviceKind(service) === 'vps') {
         const status = await client.get<VpsStatus>(servicePath(service, '/vps/status'));
         return normalizeVpsState(status?.status);
+    }
+    const app = hostingAppId(service);
+    if (app !== null) {
+        return hostingPowerState((await hostingWorker(client, app)).state);
     }
     const resources = unwrapItem<Resources>(await client.get(servicePath(service, '/resources')));
     return resources?.current_state || 'unknown';

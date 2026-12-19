@@ -1,11 +1,12 @@
 import type { Command } from 'commander';
 import type { ApiClient } from '../api/client.js';
 import type { Service } from '../api/types.js';
-import { createBackup, listBackups, matchBackup, requireWingsService, waitForBackup } from '../backups.js';
+import { createBackup, listBackups, matchBackup, requireWingsService, restoreBackup, waitForBackup } from '../backups.js';
 import { requireClient } from '../context.js';
 import { CliError, ExitCode } from '../errors.js';
-import { Spinner, confirm, formatBytes, isInteractive, out, print, printJson, success, table } from '../output.js';
-import { resolveService, servicePath } from '../services.js';
+import { Spinner, confirm, formatBytes, isInteractive, out, print, printJson, success, table, warn } from '../output.js';
+import { hostingAppId } from '../hosting.js';
+import { resolveService } from '../services.js';
 
 async function backupService(query: string): Promise<{ client: ApiClient; service: Service }> {
     const client = await requireClient();
@@ -26,7 +27,7 @@ async function ls(query: string, options: { json?: boolean }): Promise<void> {
     const { backups, count } = await listBackups(client, service);
 
     if (options.json) {
-        printJson({ backups, count, limit: service.feature_limits?.backups ?? null });
+        printJson({ backups, count, limit: hostingAppId(service) === null ? (service.feature_limits?.backups ?? null) : null });
         return;
     }
     if (backups.length === 0) {
@@ -45,14 +46,21 @@ async function ls(query: string, options: { json?: boolean }): Promise<void> {
             ),
         );
     }
-    if (service.feature_limits?.backups !== undefined) {
+    if (service.feature_limits?.backups !== undefined && hostingAppId(service) === null) {
         print(out.dim(`${count} / ${service.feature_limits.backups} backups used`));
     }
 }
 
 async function create(query: string, options: { name?: string; wait?: boolean }): Promise<void> {
     const { client, service } = await backupService(query);
+    if (options.name && hostingAppId(service) !== null) {
+        warn('--name is ignored: the hosting platform names its backups itself.');
+    }
     const backup = await createBackup(client, service, options.name);
+    if (backup.completed_at) {
+        success(`Backup ${backup.uuid} completed (${formatBytes(backup.bytes)}).`);
+        return;
+    }
     if (!options.wait) {
         success(`Backup ${backup.uuid} started on ${service.name}.`);
         return;
@@ -74,15 +82,19 @@ async function create(query: string, options: { name?: string; wait?: boolean })
 async function restore(query: string, id: string, options: { truncate?: boolean; yes?: boolean }): Promise<void> {
     const { client, service } = await backupService(query);
     const backup = matchBackup((await listBackups(client, service)).backups, id);
+    const onPlatform = hostingAppId(service) !== null;
+    if (options.truncate && onPlatform) {
+        warn('--truncate is ignored: the hosting platform replaces the data of the bot itself.');
+    }
 
     if (!options.yes && isInteractive()) {
-        const what = options.truncate ? 'All current files will be deleted first. ' : '';
+        const what = options.truncate && !onPlatform ? 'All current files will be deleted first. ' : '';
         if (!(await confirm(`Restore "${backup.name}" on ${service.name}? ${what}The service is stopped during the restore.`))) {
             throw new CliError('Cancelled.', ExitCode.ERROR);
         }
     }
 
-    await client.post(servicePath(service, `/backups/${backup.uuid}/restore`), { truncate: Boolean(options.truncate) });
+    await restoreBackup(client, service, backup, Boolean(options.truncate));
     success(`Restoring "${backup.name}" on ${service.name}. Follow it with \`aclclouds status ${service.identifier}\`.`);
 }
 

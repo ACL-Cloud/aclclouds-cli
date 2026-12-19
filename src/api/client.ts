@@ -14,11 +14,15 @@ export interface RequestSpec {
     json?: unknown;
     /** Raw body (file contents). */
     body?: string | Uint8Array;
+    /** Multipart body (uploads to the hosting platform); the boundary is set by fetch. */
+    form?: FormData;
     contentType?: string;
     headers?: Record<string, string>;
     timeoutMs?: number;
     /** Return the body as text, never parsed (file contents). */
     raw?: boolean;
+    /** Return the Response itself, body unread (downloads); errors are still thrown. */
+    stream?: boolean;
 }
 
 /**
@@ -95,8 +99,10 @@ export class ApiClient {
             ...spec.headers,
         };
 
-        let body: string | Uint8Array | undefined;
-        if (spec.json !== undefined) {
+        let body: string | Uint8Array | FormData | undefined;
+        if (spec.form !== undefined) {
+            body = spec.form;
+        } else if (spec.json !== undefined) {
             headers['Content-Type'] = 'application/json';
             body = JSON.stringify(spec.json);
         } else if (spec.body !== undefined) {
@@ -117,6 +123,9 @@ export class ApiClient {
             throw new ApiError(`Could not reach ${this.panelUrl}: ${reason}`, 0, 'network_error', endpoint, undefined);
         }
 
+        if (spec.stream && response.ok) {
+            return response as T;
+        }
         if (spec.raw && response.ok) {
             return (await response.text()) as T;
         }

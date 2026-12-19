@@ -39,6 +39,20 @@ aclclouds logout          # revokes the CLI token and removes it from this compu
 services and permissions the job needs). `ACLCLOUDS_URL` overrides the panel URL. The environment
 always wins over the stored login.
 
+## Live overview
+
+```bash
+aclclouds overview
+aclclouds top --type bot --search music
+aclclouds overview --limit 20 --json
+aclclouds services --search survival
+```
+
+Search by name, ID or UUID. The overview checks up to ten matching services by default
+(three concurrent reads, maximum fifty per invocation). It skips suspended and installing
+services. Unknown means the live state could not be read. JSON includes the total matching
+count and the selected items. Memory is in bytes and uptime in seconds.
+
 ## Services
 
 A service is designated by its short identifier (`abcd1234`), its uuid, or its name
@@ -50,6 +64,17 @@ aclclouds services                 # alias: aclclouds ls
 aclclouds services --type bot      # game, bot, vps, or a game such as minecraft
 aclclouds status survival          # details + live state, CPU, memory, disk, uptime
 ```
+
+### Bots on the ACLClouds hosting platform
+
+Bots that run on the ACLClouds hosting platform (migrated from a game server, or created there) are
+listed like the others and work with the same commands: `status`, `start`/`stop`/`restart`/`kill`,
+`logs`, `exec` (a line sent to the bot's standard input), `files`, `deploy` and `backups`. A bot created
+on the platform is designated by its id (a uuid) or its name. Differences: `files rm` moves files to the
+bot's trash (restorable for 7 days in the panel), `deploy` keeps the uploaded archive next to the files
+(the CLI prints the `files rm` command that removes it), backups are named by the platform (`--name` and
+`--truncate` are ignored). A token limited to some services reaches a migrated bot through its server,
+but not a bot created on the platform.
 
 ## Power
 
@@ -89,6 +114,7 @@ aclclouds files get survival /logs/latest.log ./latest.log
 aclclouds files mkdir survival /backups/manual
 aclclouds files mv survival /old-world /archive/
 aclclouds files rm survival /plugins/Old.jar /plugins/Old   # may need your approval in the panel
+aclclouds files import-github "music bot" acme/music-bot --branch main --path /
 ```
 
 ## Deploy a directory
@@ -236,13 +262,15 @@ MIT
 
 ## Development
 
-The source is TypeScript in `src/`. The published file is a single minified bundle built with Bun, with every dependency included.
-
 ```bash
-bun install
-bun run typecheck   # TypeScript, strict
-bun test            # unit tests
-bun run build       # writes dist/index.js (bundle)
+npm ci
+npm run build    # TypeScript (strict) to dist/
+npm test         # node:test, no network
+node dist/index.js --help
 ```
 
-Releases: bump `version` in `package.json`, commit, then push a tag `v<version>` that matches it. The GitHub workflow publishes to npm with the `NPM_TOKEN` secret.
+Set `ACLCLOUDS_DEBUG=1` to print stack traces.
+
+## License
+
+MIT
