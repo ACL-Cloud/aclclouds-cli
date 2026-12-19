@@ -2,13 +2,13 @@ import { basename } from 'node:path';
 import { posix } from 'node:path';
 import type { Command } from 'commander';
 import type { ApiClient } from '../api/client.js';
-import { unwrapList } from '../api/fractal.js';
 import type { FileObject, Service } from '../api/types.js';
 import { requireWingsService } from '../backups.js';
 import { requireClient } from '../context.js';
 import { CliError, ExitCode } from '../errors.js';
 import { confirm, formatBytes, isInteractive, out, print, printJson, success, table } from '../output.js';
-import { resolveService, servicePath } from '../services.js';
+import { createFolder, deleteFiles, importGithub, listDirectory, moveFile, parseGithubRepository, readTextFile } from '../remote-files.js';
+import { resolveService } from '../services.js';
 import { downloadFile, remotePath, uploadFile } from '../transfer.js';
 
 async function fileService(query: string): Promise<{ client: ApiClient; service: Service }> {
@@ -16,11 +16,6 @@ async function fileService(query: string): Promise<{ client: ApiClient; service:
     const service = await resolveService(client, query);
     requireWingsService(service, 'The file manager');
     return { client, service };
-}
-
-async function listDirectory(client: ApiClient, service: Service, directory: string): Promise<FileObject[]> {
-    return unwrapList<FileObject>(await client.get(servicePath(service, '/files/list'), { directory: remotePath(directory) }))
-        .items;
 }
 
 async function ls(query: string, path: string | undefined, options: { json?: boolean }): Promise<void> {
@@ -50,13 +45,7 @@ async function ls(query: string, path: string | undefined, options: { json?: boo
 
 async function cat(query: string, path: string): Promise<void> {
     const { client, service } = await fileService(query);
-    const content = await client.request<string>({
-        method: 'GET',
-        path: servicePath(service, '/files/contents'),
-        query: { file: remotePath(path) },
-        raw: true,
-    });
-    process.stdout.write(content ?? '');
+    process.stdout.write(await readTextFile(client, service, path));
 }
 
 async function put(query: string, local: string, remote: string | undefined): Promise<void> {
@@ -107,7 +96,7 @@ async function rm(query: string, paths: string[], options: { yes?: boolean }): P
     }
 
     for (const [root, files] of groups) {
-        await client.post(servicePath(service, '/files/delete'), { root, files });
+        await deleteFiles(client, service, root, files);
     }
     success(`Deleted ${paths.length} item(s) on ${service.name}.`);
 }
@@ -115,7 +104,7 @@ async function rm(query: string, paths: string[], options: { yes?: boolean }): P
 async function mkdir(query: string, path: string): Promise<void> {
     const { client, service } = await fileService(query);
     const target = remotePath(path);
-    await client.post(servicePath(service, '/files/create-folder'), { root: posix.dirname(target), name: posix.basename(target) });
+    await createFolder(client, service, target);
     success(`Created ${target} on ${service.name}.`);
 }
 
@@ -123,12 +112,23 @@ async function mv(query: string, from: string, to: string): Promise<void> {
     const { client, service } = await fileService(query);
     const source = remotePath(from);
     const destination = to.endsWith('/') ? posix.join(remotePath(to), posix.basename(source)) : remotePath(to);
-    await client.request({
-        method: 'PUT',
-        path: servicePath(service, '/files/rename'),
-        json: { root: '/', files: [{ from: source.slice(1), to: destination.slice(1) }] },
-    });
+    await moveFile(client, service, source, destination);
     success(`Moved ${source} to ${destination} on ${service.name}.`);
+}
+
+async function githubImport(
+    query: string,
+    repository: string,
+    options: { branch?: string; path?: string; name?: string },
+): Promise<void> {
+    const parsed = parseGithubRepository(repository);
+    const { client, service } = await fileService(query);
+    const target = await importGithub(client, service, parsed, {
+        directory: options.path,
+        destination: options.name,
+        branch: options.branch,
+    });
+    success(`Imported github.com/${parsed.owner}/${parsed.repo}${options.branch ? ` (${options.branch})` : ''} into ${service.name}:${target}.`);
 }
 
 export function registerFileCommands(program: Command): void {
@@ -187,4 +187,16 @@ export function registerFileCommands(program: Command): void {
         .argument('<to>', 'destination path (ending with / to move into a directory)')
         .description('Move or rename a file or directory')
         .action((query: string, from: string, to: string) => mv(query, from, to));
+
+    files
+        .command('import-github')
+        .argument('<service>')
+        .argument('<repository>', 'public repository: owner/repo or https://github.com/owner/repo')
+        .description('Copy a public GitHub repository into a new folder of the service')
+        .option('--branch <branch>', 'branch (default: the default branch)')
+        .option('--path <dir>', 'parent directory on the service', '/')
+        .option('--name <folder>', 'folder to create (default: the repository name)')
+        .action((query: string, repository: string, options: { branch?: string; path?: string; name?: string }) =>
+            githubImport(query, repository, options),
+        );
 }

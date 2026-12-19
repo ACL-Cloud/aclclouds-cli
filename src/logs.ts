@@ -1,11 +1,19 @@
 import type { ApiClient } from './api/client.js';
 import type { Service } from './api/types.js';
+import { hostingAppId, hostingPath } from './hosting.js';
 import { servicePath } from './services.js';
 
 export const MAX_LOG_LINES = 100;
 
 export async function fetchLogs(client: ApiClient, service: Service, lines = MAX_LOG_LINES): Promise<string[]> {
     const count = Math.min(MAX_LOG_LINES, Math.max(1, Math.floor(lines)));
+    const app = hostingAppId(service);
+    if (app !== null) {
+        // Hosting platform: the output of the bot process, as one text.
+        const response = await client.get<{ runtime?: unknown }>(hostingPath(app, '/logs'));
+        const runtime = typeof response?.runtime === 'string' ? response.runtime.replace(/[\r\n]+$/, '') : '';
+        return runtime === '' ? [] : runtime.split(/\r\n|\n|\r/).slice(-count);
+    }
     const response = await client.get<{ data?: unknown }>(servicePath(service, '/logs'), { lines: count });
     return Array.isArray(response?.data) ? response.data.map((line) => String(line)) : [];
 }

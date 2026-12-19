@@ -53,7 +53,8 @@ export function buildProgram(): Command {
         `
 Examples:
   npx aclclouds login
-  aclclouds services
+  aclclouds overview
+  aclclouds services --search music
   aclclouds logs my-bot -f
   aclclouds deploy ./bot --service my-bot
   aclclouds exec my-vps -- systemctl status nginx
@@ -68,7 +69,7 @@ Environment: ACLCLOUDS_TOKEN, ACLCLOUDS_URL (default https://aclclouds.com).`,
 export async function run(argv: string[]): Promise<void> {
     const program = buildProgram();
     try {
-        await program.parseAsync(argv);
+        await program.parseAsync(argv.length === 2 ? [...argv, '--help'] : argv);
     } catch (error) {
         if (error instanceof CommanderError) {
             // Help and version exit with 0; usage errors were already printed by commander.

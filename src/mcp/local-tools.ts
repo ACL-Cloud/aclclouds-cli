@@ -179,6 +179,9 @@ async function deployDirectory(
     lines.push(
         `Extracted into ${deployed.directory}${deployed.clean ? ` (clean: ${deployed.removed.length} entries removed first)` : ''}.`,
     );
+    if (deployed.archiveKept) {
+        lines.push(`The archive was kept at ${deployed.archiveKept} (delete it with the delete_files tool if it is no longer needed).`);
+    }
 
     if (args.restart === false) {
         return text(lines.join('\n'));
